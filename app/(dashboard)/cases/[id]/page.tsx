@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import { getCurrentUserAndRole } from '@/lib/auth/helpers'
+import { getCurrentUserAndRoleWithStatus } from '@/lib/auth/helpers'
 import { notFound, redirect } from 'next/navigation'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { CaseDetailBasicInfo } from '@/components/cases/CaseDetail/BasicInfo'
@@ -22,6 +22,9 @@ import Link from 'next/link'
 import { Pencil, Lock, AlertTriangle } from 'lucide-react'
 import { PdfDownloadButton } from '@/components/cases/PdfDownloadButton'
 import { BackToPreviousButton } from '@/components/cases/CaseDetail/BackToPreviousButton'
+import { CaseLoadErrorPanel } from '@/components/cases/CaseDetail/LoadErrorPanel'
+import { buildLoginPath } from '@/lib/utils/loginRedirect'
+import { classifyCaseFetchError, isValidCaseId } from '@/lib/utils/caseFetchError'
 
 export default async function CaseDetailPage({
   params,
@@ -30,16 +33,30 @@ export default async function CaseDetailPage({
   params: { id: string }
   searchParams: { from?: string | string[]; nav?: string | string[] }
 }) {
+  // 案件IDがUUID形式でなければ、DBへ問い合わせず404（不正な形式のURL）
+  if (!isValidCaseId(params.id)) notFound()
+  // 「前の画面に戻る」用の from・nav だけをログイン後も保持する（検証は buildLoginPath 内で実施）
+  const navQuery =
+    typeof searchParams.from === 'string' && typeof searchParams.nav === 'string'
+      ? `?from=${encodeURIComponent(searchParams.from)}&nav=${encodeURIComponent(searchParams.nav)}`
+      : ''
+  const loginPath = buildLoginPath(`/cases/${params.id}`, navQuery)
+
   // getUser() を1回だけ呼んで user と role を同時取得
-  const { user, role } = await getCurrentUserAndRole()
-  if (!user) redirect('/login')
+  const { user, role, status: authStatus } = await getCurrentUserAndRoleWithStatus()
+  // 未ログイン・セッション切れ → ログイン画面へ（ログイン後はこの案件詳細へ戻る）
+  if (!user && authStatus === 'unauthenticated') redirect(loginPath)
+  // 通信・認証サーバーの一時的な障害でログイン状態を判定できなかった場合は、404にもログイン画面にもせず再試行を案内
+  if (!user) return <CaseLoadErrorPanel />
 
   const supabase = await createClient()
   // 権限取得: admin/staff は編集可、viewer は閲覧のみ
   const isEditable = role === 'admin' || role === 'staff'
   const appBaseUrl  = process.env.NEXT_PUBLIC_APP_URL ?? ''
 
-  const { data: c, error } = await supabase
+  // maybeSingle: 該当行なし（存在しない・RLSで閲覧不可）はエラーにせず data=null で返る。
+  // error が返るのは、通信・サーバー側の問題など「行の有無が判定できなかった」場合
+  const { data: c, error, status: fetchStatus } = await supabase
     .from('cases')
     .select(`
       *,
@@ -52,9 +69,18 @@ export default async function CaseDetailPage({
       case_history(*)
     `)
     .eq('id', params.id)
-    .single()
+    .maybeSingle()
 
-  if (error || !c) notFound()
+  if (error) {
+    const outcome = classifyCaseFetchError({ status: fetchStatus, code: error.code, message: error.message })
+    if (outcome === 'unauthenticated') redirect(loginPath)
+    // 存在しない・権限なし（RLS）・ID形式不正は、存在を漏らさないため区別せず404
+    if (outcome === 'not_found') notFound()
+    // 通信エラー・Supabase側の一時的なエラー・予期しないエラーは404にせず、再試行できる表示にする
+    console.error('[case detail] fetch failed', { outcome, status: fetchStatus, code: error.code })
+    return <CaseLoadErrorPanel />
+  }
+  if (!c) notFound()
 
   return (
     <div className="space-y-4 max-w-4xl">

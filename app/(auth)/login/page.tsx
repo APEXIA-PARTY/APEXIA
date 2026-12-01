@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/client'
 import { Building2, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { safeRedirectTo } from '@/lib/utils/loginRedirect'
 
 const loginSchema = z.object({
   email: z.string().email('メールアドレスの形式が正しくありません'),
@@ -24,10 +25,9 @@ function LoginForm() {
   const searchParams = useSearchParams()
   const [loading, setLoading] = useState(false)
 
-  // middleware が付与した redirectTo を取得
-  // 安全のため / から始まる相対パスのみ許可（外部URLへのオープンリダイレクト防止）
-  const rawRedirect = searchParams.get('redirectTo') ?? '/'
-  const redirectTo = rawRedirect.startsWith('/') ? rawRedirect : '/'
+  // middleware / 各ページが付与した redirectTo を取得
+  // 安全のため、アプリ内の許可された画面パスだけを戻り先にする（外部URL・`//`・エンコード回避などは拒否し、ダッシュボードへ）
+  const redirectTo = safeRedirectTo(searchParams.get('redirectTo'))
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),

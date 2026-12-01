@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { UserRole } from '@/types/database'
+import { isTransientAuthError } from '@/lib/utils/caseFetchError'
 
 /**
  * 現在のログインユーザーを取得する
@@ -73,6 +74,37 @@ export async function getCurrentUserAndRole(): Promise<{
   if (error || !user) return { user: null, role: null }
   const role = (user.user_metadata?.role as UserRole | undefined) ?? 'viewer'
   return { user, role }
+}
+
+/**
+ * getCurrentUserAndRole() に「判定できなかった理由」を加えた版（案件詳細ページ用）。
+ *  status: 'ok'              … ログイン済み
+ *          'unauthenticated' … 未ログイン・セッション切れ（再認証が必要）
+ *          'transient'       … 通信・Supabase側の一時的な障害でログイン状態を判定できなかった
+ * 既存の getCurrentUserAndRole() / getCurrentUser() は変更しない。
+ */
+export async function getCurrentUserAndRoleWithStatus(): Promise<{
+  user: Awaited<ReturnType<typeof getCurrentUser>>
+  role: UserRole | null
+  status: 'ok' | 'unauthenticated' | 'transient'
+}> {
+  const supabase = await createClient()
+  let result
+  try {
+    result = await supabase.auth.getUser()
+  } catch {
+    return { user: null, role: null, status: 'transient' }
+  }
+  const { data: { user }, error } = result
+  if (error || !user) {
+    return {
+      user: null,
+      role: null,
+      status: isTransientAuthError(error) ? 'transient' : 'unauthenticated',
+    }
+  }
+  const role = (user.user_metadata?.role as UserRole | undefined) ?? 'viewer'
+  return { user, role, status: 'ok' }
 }
 
 /**
