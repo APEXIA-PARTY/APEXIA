@@ -6,6 +6,7 @@ import { Calendar, CheckCircle2, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatTime } from '@/lib/utils/format'
 import { STATUS_CONFIG } from '@/lib/constants/status'
+import { buildCaseDetailUrl } from '@/lib/utils/caseDetailUrl'
 import type { CaseStatus } from '@/types/database'
 
 interface Props {
@@ -93,7 +94,8 @@ export function GCalButton({
     }
 
     // 案件詳細URL（カレンダーの説明欄に記載）
-    const detailUrl = `${appBaseUrl}/cases/${caseId}`
+    // 末尾に ?src=gcal を付け、リンクの末尾が欠けても案件IDが壊れないようにする（lib/utils/caseDetailUrl.ts）
+    const detailUrl = buildCaseDetailUrl(appBaseUrl, caseId)
 
     const description = [
       `会社名: ${company ?? '—'}`,
